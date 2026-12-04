@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "Tonight's Plan",
+    "slug": "tonights-plan",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#090D1C",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.example.tonightsplan",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Tonight's Plan uses your location to find bars, restaurants and activities near you."
+      }
+    },
+    "android": {
+      "package": "com.example.tonightsplan",
+      "adaptiveIcon": {
+        "backgroundColor": "#090D1C",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Tonight's Plan uses your location to find bars, restaurants and activities near you."
+        }
+      ]
+    ]
+  }
+}
