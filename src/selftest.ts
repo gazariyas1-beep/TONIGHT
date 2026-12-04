@@ -24,7 +24,7 @@ export async function runSetupCheck(): Promise<Check[]> {
     checks.push({ name: 'Supabase keys', state: 'fail', detail: 'Not set. Copy .env.example to .env, fill both values, then restart with npx expo start -c.' });
     checks.push({ name: 'Database tables', state: 'skip', detail: 'Needs the keys first.' });
     checks.push({ name: 'Schema version', state: 'skip', detail: 'Needs the keys first.' });
-    checks.push({ name: 'Plan functions', state: 'skip', detail: 'Needs the keys first.' });
+    checks.push({ name: 'Joining by code', state: 'skip', detail: 'Needs the keys first.' });
     checks.push({ name: 'Live updates', state: 'skip', detail: 'Needs the keys first.' });
   } else {
     checks.push({ name: 'Supabase keys', state: 'ok', detail: 'Found in .env.' });
@@ -64,24 +64,17 @@ export async function runSetupCheck(): Promise<Check[]> {
       }
     }
 
-    // --- RPC functions. A code that cannot exist proves the function without writing anything.
+    // --- Code lookup, the path join uses
     try {
       const { error } = await timeout(
-        Promise.resolve(db.rpc('join_plan', { p_code: 'ZZZZZZ', p_name: 'setup check' })),
+        Promise.resolve(db.from('plans').select('id').eq('code', 'ZZZZZZ').maybeSingle()),
         8000,
-        'Timed out calling join_plan.',
+        'Timed out looking up a plan code.',
       );
-      if (!error) {
-        checks.push({ name: 'Plan functions', state: 'fail', detail: 'join_plan accepted a code that should not exist. Re-run schema.sql.' });
-      } else if (/no plan with that code/i.test(error.message)) {
-        checks.push({ name: 'Plan functions', state: 'ok', detail: 'create_plan and join_plan are installed.' });
-      } else if (/could not find the function|does not exist/i.test(error.message)) {
-        checks.push({ name: 'Plan functions', state: 'fail', detail: 'Functions are missing. Run the whole of schema.sql, not just the table section.' });
-      } else {
-        checks.push({ name: 'Plan functions', state: 'fail', detail: error.message });
-      }
+      if (error) throw new Error(error.message);
+      checks.push({ name: 'Joining by code', state: 'ok', detail: 'Plan codes can be looked up.' });
     } catch (e) {
-      checks.push({ name: 'Plan functions', state: 'fail', detail: msg(e) });
+      checks.push({ name: 'Joining by code', state: 'fail', detail: msg(e) });
     }
 
     // --- Realtime

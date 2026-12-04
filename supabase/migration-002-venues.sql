@@ -8,7 +8,7 @@ alter table public.plans rename column venue_ids to venues;
 
 drop function if exists public.create_plan(text, text, smallint, jsonb);
 
-create or replace function public.create_plan(
+create function public.create_plan(
   p_host_name text,
   p_mood      text,
   p_budget    smallint,

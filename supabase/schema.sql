@@ -1,6 +1,10 @@
 -- Tonight's Plan — database schema
 -- Paste this whole file into the Supabase SQL editor and run it once.
 --
+-- Plans and joins are done with ordinary inserts from the app rather than
+-- database functions, because the Supabase SQL editor cannot parse PL/pgSQL
+-- bodies. The app generates the 6-character code and retries if it collides.
+--
 -- SECURITY NOTE (read before launch):
 -- This app has no login, so anyone holding a plan code can take part in that plan.
 -- The policies below are deliberately open so that works. They are fine for a
@@ -74,99 +78,12 @@ create policy votes_read   on public.votes for select using (true);
 create policy votes_write  on public.votes for insert with check (true);
 create policy votes_update on public.votes for update using (true) with check (true);
 
--- ------------------------------------------------------- create and join
-
--- Makes a plan with a unique 6-character code and adds the host as the first
--- participant. Retries on the rare code collision.
-create or replace function public.create_plan(
-  p_host_name text,
-  p_mood      text,
-  p_budget    smallint,
-  p_venues    jsonb
-) returns table (plan_id uuid, plan_code text, participant_id uuid)
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_code    text;
-  v_plan    uuid;
-  v_person  uuid;
-  v_tries   int := 0;
-  v_alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; -- no I, O, 0, 1
-begin
-  loop
-    v_tries := v_tries + 1;
-    v_code := '';
-    for i in 1..6 loop
-      v_code := v_code || substr(v_alphabet, 1 + floor(random() * length(v_alphabet))::int, 1);
-    end loop;
-
-    begin
-      insert into public.plans (code, host_name, mood, budget, venues)
-      values (v_code, p_host_name, p_mood, p_budget, p_venues)
-      returning id into v_plan;
-      exit;
-    exception when unique_violation then
-      if v_tries >= 12 then
-        raise exception 'could not allocate a plan code';
-      end if;
-    end;
-  end loop;
-
-  insert into public.participants (plan_id, name, is_host)
-  values (v_plan, p_host_name, true)
-  returning id into v_person;
-
-  return query select v_plan, v_code, v_person;
-end;
-$$;
-
--- Joins an existing plan by code. Raises if the code is unknown.
-create or replace function public.join_plan(
-  p_code text,
-  p_name text
-) returns table (plan_id uuid, participant_id uuid)
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_plan   uuid;
-  v_person uuid;
-begin
-  select id into v_plan from public.plans where code = upper(trim(p_code));
-  if v_plan is null then
-    raise exception 'no plan with that code';
-  end if;
-
-  insert into public.participants (plan_id, name)
-  values (v_plan, p_name)
-  returning id into v_person;
-
-  return query select v_plan, v_person;
-end;
-$$;
-
-grant execute on function public.create_plan(text, text, smallint, jsonb) to anon, authenticated;
-grant execute on function public.join_plan(text, text) to anon, authenticated;
-
 -- ------------------------------------------------------------- realtime
 
--- Push participant and vote changes to every phone in the plan.
-do $$
-begin
-  begin
-    alter publication supabase_realtime add table public.participants;
-  exception when duplicate_object then null;
-  end;
-  begin
-    alter publication supabase_realtime add table public.votes;
-  exception when duplicate_object then null;
-  end;
-  begin
-    alter publication supabase_realtime add table public.plans;
-  exception when duplicate_object then null;
-  end;
-end
-$$;
+-- Realtime is turned on from the dashboard, not here: the SQL editor's parser
+-- rejects ALTER PUBLICATION. Go to Database > Publications, open
+-- supabase_realtime, and enable plans, participants and votes.
+--
+-- If you skip it the app still works. watchPlan re-reads the plan every four
+-- seconds as a safety net, so votes appear with a short delay instead of
+-- instantly.

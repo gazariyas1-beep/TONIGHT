@@ -41,28 +41,67 @@ function fail(context: string, error: { message?: string } | null): never {
   throw new Error(`${context}: ${detail}`);
 }
 
+/** Code alphabet with no I, O, 0 or 1, so a code read aloud is unambiguous. */
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function makeCode(): string {
+  let out = '';
+  for (let i = 0; i < 6; i += 1) out += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  return out;
+}
+
+const isDuplicate = (message: string) => /duplicate key|unique constraint|23505/i.test(message);
+
+/**
+ * Starts a plan and puts the host in it. The code is minted here and retried on
+ * the rare collision, which the unique index on plans.code catches.
+ */
 export async function createPlan(hostName: string, mood: string, budget: number, venues: Venue[]) {
-  const { data, error } = await need().rpc('create_plan', {
-    p_host_name: hostName,
-    p_mood: mood,
-    p_budget: budget,
-    p_venues: venues,
-  });
-  if (error) fail('Could not start the plan', error);
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row) fail('Could not start the plan', { message: 'no plan came back' });
-  return { planId: row.plan_id as string, code: row.plan_code as string, participantId: row.participant_id as string };
+  const db = need();
+  let planId = '';
+  let code = '';
+
+  for (let tries = 0; tries < 12 && !planId; tries += 1) {
+    code = makeCode();
+    const { data, error } = await db
+      .from('plans')
+      .insert({ code, host_name: hostName, mood, budget, venues })
+      .select('id')
+      .single();
+    if (!error && data) {
+      planId = data.id as string;
+      break;
+    }
+    if (error && !isDuplicate(error.message)) fail('Could not start the plan', error);
+  }
+  if (!planId) fail('Could not start the plan', { message: 'ran out of free plan codes, try again' });
+
+  const { data: me, error: joinError } = await db
+    .from('participants')
+    .insert({ plan_id: planId, name: hostName, is_host: true })
+    .select('id')
+    .single();
+  if (joinError || !me) fail('Could not add you to the plan', joinError);
+
+  return { planId, code, participantId: me.id as string };
 }
 
 export async function joinPlan(code: string, name: string) {
-  const { data, error } = await need().rpc('join_plan', { p_code: code.trim().toUpperCase(), p_name: name });
-  if (error) {
-    if (/no plan with that code/i.test(error.message)) throw new Error("That code doesn't match a plan. Check it and try again.");
-    fail('Could not join', error);
-  }
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row) throw new Error("That code doesn't match a plan. Check it and try again.");
-  return { planId: row.plan_id as string, participantId: row.participant_id as string };
+  const db = need();
+  const tidy = code.trim().toUpperCase();
+
+  const { data: plan, error } = await db.from('plans').select('id').eq('code', tidy).maybeSingle();
+  if (error) fail('Could not join', error);
+  if (!plan) throw new Error("That code doesn't match a plan. Check it and try again.");
+
+  const { data: me, error: joinError } = await db
+    .from('participants')
+    .insert({ plan_id: plan.id, name })
+    .select('id')
+    .single();
+  if (joinError || !me) fail('Could not join', joinError);
+
+  return { planId: plan.id as string, participantId: me.id as string };
 }
 
 export async function loadPlan(planId: string): Promise<PlanState> {
