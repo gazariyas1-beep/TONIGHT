@@ -44,6 +44,8 @@ export const FRIENDS: { n: string; fav: Kind }[] = [
 ];
 
 export const PRICE = ['', '$', '$$', '$$$'];
+/** Spoken form of the price, since a screen reader reads "$$" as "dollar dollar". */
+export const PRICE_WORD = ['', 'inexpensive', 'moderately priced', 'expensive'];
 export const KIND_LABEL: Record<Kind, string> = { eat: 'Eat', drink: 'Drinks', do: 'Activity' };
 
 export function hash(s: string): number {

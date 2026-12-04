@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#090D1C",
+    "backgroundColor": "#07070A",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.example.tonightsplan",
@@ -17,7 +17,7 @@
     "android": {
       "package": "com.example.tonightsplan",
       "adaptiveIcon": {
-        "backgroundColor": "#090D1C",
+        "backgroundColor": "#07070A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -36,6 +36,18 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "Tonight's Plan uses your location to find bars, restaurants and activities near you."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#07070A",
+          "dark": {
+            "backgroundColor": "#07070A"
+          }
         }
       ]
     ]

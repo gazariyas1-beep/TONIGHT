@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Easing,
@@ -18,12 +19,13 @@ import * as Clipboard from 'expo-clipboard';
 import * as Location from 'expo-location';
 import { FRIENDS, HERO, Kind, PRICE, VENUES, Venue, friendLikes } from './src/data';
 import { Avatar, Button, C, Chip, Media } from './src/ui';
-import { SwipeDeck } from './src/Swipe';
+import { SwipeDeck, describeCard } from './src/Swipe';
 import { Results } from './src/Results';
 import { Row, rank, rankFromPlan, uniqueNames } from './src/tally';
-import { PlanState, castVote, createPlan, isConfigured, joinPlan, markFinished, revealPlan, watchPlan } from './src/backend';
+import { PlanState, castVote, createPlan, isConfigured, joinPlan, markFinished, removeVote, revealPlan, watchPlan } from './src/backend';
 import { fetchNearbyVenues, hasPlacesKey } from './src/places';
 import { Check, runSetupCheck } from './src/selftest';
+import { clearPlan, loadSession, saveSession } from './src/session';
 
 type Screen = 'home' | 'setup' | 'join' | 'lobby' | 'swipe' | 'wait' | 'results' | 'check';
 type Mood = 'any' | Kind;
@@ -76,7 +78,7 @@ function SoloWaitRow({ name, delay }: { name: string; delay: number }) {
           <Animated.View style={[st.fill, { width: p.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />
         </View>
       </View>
-      <Text style={[st.status, done && { color: C.yes, fontWeight: '800' }]}>{done ? 'Done' : 'Swiping'}</Text>
+      <Text style={[st.status, done && { color: C.ink, fontWeight: '800' }]}>{done ? 'Done' : 'Swiping'}</Text>
     </View>
   );
 }
@@ -92,6 +94,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [checks, setChecks] = useState<Check[] | null>(null);
+  const [saved, setSaved] = useState<{ planId: string; participantId: string; code: string } | null>(null);
 
   // Live plan
   const [planId, setPlanId] = useState<string | null>(null);
@@ -110,6 +113,15 @@ export default function App() {
 
   const live = isConfigured && !!planId;
   const iAmHost = !!state?.participants.find((p) => p.id === meId)?.is_host;
+
+  // Pick up the name and any plan left open last time.
+  useEffect(() => {
+    loadSession().then((s) => {
+      if (!s) return;
+      if (s.name) setName(s.name);
+      if (s.planId && s.participantId && s.code) setSaved({ planId: s.planId, participantId: s.participantId, code: s.code });
+    });
+  }, []);
 
   // Keep the plan in sync while one is open.
   useEffect(() => {
@@ -147,19 +159,26 @@ export default function App() {
         setScreen('swipe');
         return;
       }
-      const made = await createPlan(name.trim() || 'Host', mood, budget, chosen);
+      const who = name.trim() || 'Host';
+      const made = await createPlan(who, mood, budget, chosen);
       setPlanId(made.planId);
       setCode(made.code);
       setMeId(made.participantId);
+      setSaved(null);
+      saveSession({ name: who, planId: made.planId, participantId: made.participantId, code: made.code });
       setScreen('lobby');
     });
 
   const join = () =>
     run(async () => {
-      const joined = await joinPlan(codeInput, name.trim() || 'Guest');
+      const who = name.trim() || 'Guest';
+      const joined = await joinPlan(codeInput, who);
+      const theCode = codeInput.trim().toUpperCase();
       setPlanId(joined.planId);
       setMeId(joined.participantId);
-      setCode(codeInput.trim().toUpperCase());
+      setCode(theCode);
+      setSaved(null);
+      saveSession({ name: who, planId: joined.planId, participantId: joined.participantId, code: theCode });
       setScreen('lobby');
     });
 
@@ -199,6 +218,19 @@ export default function App() {
     setScreen('wait');
   };
 
+  const undo = () => {
+    if (idx === 0) return;
+    const previous = deck[idx - 1];
+    const without = { ...mine };
+    delete without[previous.id];
+    setMine(without);
+    setIdx(idx - 1);
+    if (live && meId) {
+      removeVote(meId, previous.id).catch((e) => setError(e instanceof Error ? e.message : 'Could not undo that vote.'));
+    }
+    AccessibilityInfo.announceForAccessibility(`Undid ${previous.name}.`);
+  };
+
   const soloWaits = friends.map((f, i) => 1100 + i * 450 + (f.charCodeAt(0) % 30) * 20);
   useEffect(() => {
     if (screen !== 'wait' || live) return;
@@ -207,13 +239,36 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, live]);
 
+  const rejoin = () => {
+    if (!saved) return;
+    setPlanId(saved.planId);
+    setMeId(saved.participantId);
+    setCode(saved.code);
+    setSaved(null);
+    setScreen('lobby');
+  };
+
+  const forgetSaved = () => {
+    setSaved(null);
+    clearPlan(name.trim());
+  };
+
   const checkSetup = () => {
     setScreen('check');
     setChecks(null);
     runSetupCheck().then(setChecks).catch((e) => setChecks([{ name: 'Setup check', state: 'fail', detail: e instanceof Error ? e.message : 'Check failed.' }]));
   };
 
+  // Screen readers lose focus when the card remounts, so say what is on top now.
+  useEffect(() => {
+    if (screen !== 'swipe') return;
+    const v = deck[idx];
+    if (v) AccessibilityInfo.announceForAccessibility(describeCard(v, idx, deck.length));
+  }, [screen, idx, deck]);
+
   const reset = () => {
+    clearPlan(name.trim());
+    setSaved(null);
     setPlanId(null);
     setMeId(null);
     setState(null);
@@ -246,7 +301,7 @@ export default function App() {
         <View style={st.top}>
           <Text style={st.brand}>
             {"Tonight's "}
-            <Text style={{ color: C.accent }}>Plan</Text>
+            <Text style={{ color: C.muted }}>Plan</Text>
           </Text>
           {header()}
         </View>
@@ -268,13 +323,18 @@ export default function App() {
           <View style={{ gap: 16 }}>
             <View style={st.hero}>
               <Media hue={HERO.hue} ini={HERO.ini} photo={HERO.photo} style={StyleSheet.absoluteFill} />
-              <LinearGradient colors={['rgba(9,13,28,0)', 'rgba(9,13,28,0.9)']} locations={[0.15, 1]} style={StyleSheet.absoluteFill} />
-              <Text style={st.heroTitle}>
-                {'Tonight,\n'}
-                <Text style={{ color: C.accent2 }}>decided.</Text>
-              </Text>
+              <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.3, 1]} style={StyleSheet.absoluteFill} />
+              <Text style={st.heroTitle}>{'Tonight,\ndecided.'}</Text>
               <Text style={st.heroSub}>Everyone swipes. One pick comes out.</Text>
             </View>
+            {saved ? (
+              <View style={st.panel}>
+                <Text style={st.h2}>{`You were in plan ${saved.code}`}</Text>
+                <Text style={st.muted}>Pick up where you left off, with the same seat and the votes you already cast.</Text>
+                <Button label="Rejoin" onPress={rejoin} />
+                <Button ghost label="Start fresh instead" onPress={forgetSaved} />
+              </View>
+            ) : null}
             <View style={st.panel}>
               <Text style={st.label}>Your name</Text>
               <TextInput
@@ -305,13 +365,13 @@ export default function App() {
             <Text style={st.h2}>Setup check</Text>
             {!checks ? (
               <View style={{ gap: 12, paddingVertical: 8 }}>
-                <ActivityIndicator color={C.accent} />
+                <ActivityIndicator color={C.ink} />
                 <Text style={st.muted}>Testing the database, the plan functions, live updates and the venue search. Nothing is created.</Text>
               </View>
             ) : (
               checks.map((c) => (
                 <View key={c.name} style={st.check}>
-                  <Text style={[st.checkMark, { color: c.state === 'ok' ? C.yes : c.state === 'fail' ? C.accent : C.muted }]}>
+                  <Text style={[st.checkMark, { color: c.state === 'ok' ? C.ink : c.state === 'fail' ? C.alert : C.dim }]}>
                     {c.state === 'ok' ? '✓' : c.state === 'fail' ? '✕' : '–'}
                   </Text>
                   <View style={{ flex: 1, gap: 2 }}>
@@ -407,11 +467,11 @@ export default function App() {
                   <View key={p.id} style={st.wrow}>
                     <Avatar name={p.name} />
                     <Text style={st.rowName}>{p.name}{p.id === meId ? ' (you)' : ''}</Text>
-                    <Text style={[st.status, p.finished && { color: C.yes, fontWeight: '800' }]}>{p.finished ? 'Done' : p.is_host ? 'Host' : 'Joined'}</Text>
+                    <Text style={[st.status, p.finished && { color: C.ink, fontWeight: '800' }]}>{p.finished ? 'Done' : p.is_host ? 'Host' : 'Joined'}</Text>
                   </View>
                 ))
               ) : (
-                <ActivityIndicator color={C.accent} />
+                <ActivityIndicator color={C.ink} />
               )}
               <Button label="Start swiping" onPress={beginSwiping} />
               <Button ghost label="Leave" onPress={reset} />
@@ -419,7 +479,7 @@ export default function App() {
           </View>
         ) : null}
 
-        {screen === 'swipe' && deck[idx] ? <SwipeDeck key={idx} deck={deck} idx={idx} onDecide={decide} /> : null}
+        {screen === 'swipe' && deck[idx] ? <SwipeDeck key={idx} deck={deck} idx={idx} onDecide={decide} onUndo={undo} canUndo={idx > 0} /> : null}
 
         {screen === 'wait' ? (
           <View style={st.panel}>
@@ -430,7 +490,7 @@ export default function App() {
                   <View key={p.id} style={st.wrow}>
                     <Avatar name={p.name} />
                     <Text style={st.rowName}>{p.name}{p.id === meId ? ' (you)' : ''}</Text>
-                    <Text style={[st.status, p.finished && { color: C.yes, fontWeight: '800' }]}>{p.finished ? 'Done' : 'Swiping'}</Text>
+                    <Text style={[st.status, p.finished && { color: C.ink, fontWeight: '800' }]}>{p.finished ? 'Done' : 'Swiping'}</Text>
                   </View>
                 ))
               : friends.map((f, i) => <SoloWaitRow key={f} name={f} delay={soloWaits[i]} />)}
@@ -457,15 +517,16 @@ const st = StyleSheet.create({
   check: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line },
   checkMark: { fontSize: 18, fontWeight: '800', width: 18, textAlign: 'center' },
   checkDetail: { color: C.muted, fontSize: 13, lineHeight: 18 },
-  notice: { backgroundColor: 'rgba(255,181,71,0.12)', borderWidth: 1, borderColor: 'rgba(255,181,71,0.5)', borderRadius: 16, padding: 14 },
-  noticeText: { color: '#F6E3C4', fontSize: 14, lineHeight: 19 },
-  error: { backgroundColor: 'rgba(255,84,112,0.14)', borderWidth: 1, borderColor: C.accent, borderRadius: 16, padding: 14, gap: 4 },
+  notice: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: C.edge, borderRadius: 16, padding: 14 },
+  noticeText: { color: 'rgba(255,255,255,0.78)', fontSize: 14, lineHeight: 19 },
+  error: { backgroundColor: 'rgba(255,122,122,0.12)', borderWidth: 1, borderColor: 'rgba(255,122,122,0.5)', borderRadius: 16, padding: 14, gap: 4 },
   errorText: { color: C.ink, fontSize: 15 },
   errorHint: { color: C.muted, fontSize: 12 },
-  hero: { minHeight: 260, borderRadius: 28, overflow: 'hidden', padding: 22, justifyContent: 'flex-end', backgroundColor: C.card },
+  hero: { minHeight: 286, borderRadius: 28, overflow: 'hidden', padding: 22, justifyContent: 'flex-end', backgroundColor: C.solid, borderWidth: 1, borderColor: C.line },
   heroTitle: { color: C.ink, fontSize: 40, fontWeight: '800', letterSpacing: -1.4, lineHeight: 42 },
-  heroSub: { color: '#D6DDF5', marginTop: 8 },
+  heroSub: { color: 'rgba(255,255,255,0.72)', marginTop: 8 },
   panel: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 24, padding: 20, gap: 14 },
+  
   label: { color: C.muted, fontSize: 12, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase' },
   seg: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   note: { color: C.muted, fontSize: 13, lineHeight: 18 },
@@ -473,10 +534,10 @@ const st = StyleSheet.create({
   h2: { color: C.ink, fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
   input: { color: C.ink, backgroundColor: C.bg2, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 13, fontSize: 16 },
   codeInput: { fontSize: 28, fontWeight: '800', letterSpacing: 8, textAlign: 'center' },
-  bigCode: { color: C.accent2, fontSize: 46, fontWeight: '800', letterSpacing: 10, textAlign: 'center' },
+  bigCode: { color: C.ink, fontSize: 44, fontWeight: '800', letterSpacing: 10, textAlign: 'center' },
   wrow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 6 },
   rowName: { color: C.ink, fontWeight: '700', flex: 1 },
   status: { color: C.muted, fontSize: 13, fontWeight: '500' },
   track: { height: 6, borderRadius: 6, backgroundColor: C.line, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: C.yes },
+  fill: { height: '100%', backgroundColor: C.ink },
 });

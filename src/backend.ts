@@ -89,6 +89,12 @@ export async function castVote(planId: string, participantId: string, venueId: s
   if (error) fail('Could not save your vote', error);
 }
 
+/** Takes a vote back, so an undone swipe leaves nothing behind. */
+export async function removeVote(participantId: string, venueId: string) {
+  const { error } = await need().from('votes').delete().eq('participant_id', participantId).eq('venue_id', venueId);
+  if (error) fail('Could not undo your vote', error);
+}
+
 export async function markFinished(participantId: string) {
   const { error } = await need().from('participants').update({ finished: true }).eq('id', participantId);
   if (error) fail('Could not mark you finished', error);

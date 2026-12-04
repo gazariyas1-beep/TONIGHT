@@ -104,6 +104,27 @@ Credentials > Application restrictions > Websites.
 
 To deploy by hand instead: `npm run deploy`.
 
+## The look
+
+Black and white glass. A near-black ground (`#07070A`), frosted white panels over
+the venue photos, and a solid white primary button with black text. Colour is left to
+the photographs, which is what makes the cards carry. The one exception is errors,
+which stay a muted red — an error styled like everything else is an error nobody reads.
+
+Frosted panels use `expo-blur`, which only blurs on iOS and Android; the web build
+falls back to a flat translucent fill, since `backdrop-filter` is not reliable there.
+People in a vote are told apart by lightness rather than hue, so the avatars still
+read for anyone who cannot distinguish colours. All tokens live in `C` at the top of
+`src/ui.tsx` — change them there and the whole app follows.
+
+## Accessibility
+
+The swipe deck works without swiping. Each card is one element a screen reader reads in full —
+name, description, price, distance and how far through the deck you are — and the ✓, ✕ and undo
+buttons name the venue they act on. Card changes are announced, since the card remounts and focus
+would otherwise be lost. Decorative parts (the IN / PASS stamps, the progress dots) are hidden from
+screen readers, and the winner's confetti is skipped when the system's reduce-motion setting is on.
+
 ## Layout
 
 | Path | What it holds |
@@ -112,6 +133,7 @@ To deploy by hand instead: `npm run deploy`.
 | `src/backend.ts` | Supabase client, plan calls, live subscription, error messages |
 | `src/places.ts` | Google Places search, result mapping, photo URLs |
 | `src/selftest.ts` | The setup check behind the home screen's "Check setup" link |
+| `src/session.ts` | Remembers your name and your seat in a plan between launches |
 | `src/tally.ts` | Vote counting and ranking, shared by solo and live mode |
 | `src/Swipe.tsx` | Swipe deck: drag gestures, stamps, haptics |
 | `src/Results.tsx` | Winner reveal, confetti, invite message, bill splitter, vote breakdown |
@@ -125,5 +147,5 @@ To deploy by hand instead: `npm run deploy`.
 
 - Sample venue photos load from generated image URLs that may expire. Save them into `assets/`.
 - Google photo names can expire too, so a plan left open for days may lose its images.
-- Your seat in a plan lives in memory, so reloading the app rejoins you as a new participant.
 - Bundle ID is still the placeholder `com.example.tonightsplan`.
+- No login yet, so a plan is only as private as its code.

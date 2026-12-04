@@ -1,17 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Dimensions, Easing, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, Dimensions, Easing, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { KIND_LABEL, PRICE, Venue } from './data';
+import { KIND_LABEL, PRICE, PRICE_WORD, Venue } from './data';
 import { photoUrl } from './places';
-import { Avatar, Button, C, Chip, Media, Pill } from './ui';
+import { Avatar, Button, C, Chip, Glass, Media, Pill } from './ui';
 
 import type { Row } from './tally';
 export type { Row };
 
 const TIMES = ['6:30 PM', '7:00 PM', '7:30 PM', '8:00 PM', '8:30 PM', '9:00 PM'];
-const COLORS = [C.accent, C.accent2, C.yes, '#F3F6FF', '#7C8CFF'];
+const COLORS = ['#FFFFFF', 'rgba(255,255,255,0.72)', '#C9CCD4', '#8E93A0', '#FFFFFF'];
 
 function Confetti() {
   const { width, height } = Dimensions.get('window');
@@ -67,13 +67,20 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
   const [total, setTotal] = useState('');
   const [tip, setTip] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
+  const [calmMotion, setCalmMotion] = useState(false);
   const pop = useRef(new Animated.Value(0.88)).current;
 
   useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setCalmMotion).catch(() => {});
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setConfettiKey(1);
     Animated.spring(pop, { toValue: 1, friction: 5, useNativeDriver: true }).start();
   }, [pop]);
+
+  useEffect(() => {
+    if (win) AccessibilityInfo.announceForAccessibility(`The group picked ${win.v.name}, with ${win.yes} of ${n} in.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (win.yes === 0) {
     return (
@@ -99,18 +106,23 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
 
   return (
     <View style={{ gap: 16 }}>
-      {confettiKey > 0 ? <Confetti key={confettiKey} /> : null}
-      <Animated.View style={[st.win, { transform: [{ scale: pop }] }]}>
+      {confettiKey > 0 && !calmMotion ? <Confetti key={confettiKey} /> : null}
+      <Animated.View
+        style={[st.win, { transform: [{ scale: pop }] }]}
+        accessible
+        accessibilityRole="summary"
+        accessibilityLabel={`Tonight's pick: ${v.name}. ${v.line}. ${win.yes} of ${n} people are in. ${PRICE_WORD[v.price]}, ${v.dist} miles away.`}
+      >
         <Media hue={v.hue} ini={v.ini} photo={photoUrl(v)} style={StyleSheet.absoluteFill} />
-        <LinearGradient colors={['rgba(9,13,28,0.1)', 'rgba(9,13,28,0.94)']} locations={[0.2, 1]} style={StyleSheet.absoluteFill} />
-        <View style={st.badge}>
+        <LinearGradient colors={['rgba(7,7,10,0.12)', 'rgba(7,7,10,0.94)']} locations={[0.18, 1]} style={StyleSheet.absoluteFill} />
+        <Glass style={st.badge} intensity={20}>
           <View style={st.matchRing}>
             <Text style={st.matchText}>{pct}%</Text>
           </View>
           <Text style={{ color: C.ink, fontWeight: '700' }}>{win.yes === n ? 'Everyone is in' : `${win.yes} of ${n} are in`}</Text>
-        </View>
+        </Glass>
         <Text style={st.winName}>{v.name}</Text>
-        <Text style={{ color: '#D6DDF5', marginTop: 6 }}>{v.line}</Text>
+        <Text style={{ color: 'rgba(255,255,255,0.76)', marginTop: 6 }}>{v.line}</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
           <Pill glass>{PRICE[v.price]}</Pill>
           <Pill glass>{`${v.dist} mi away`}</Pill>
@@ -156,7 +168,7 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
             style={st.input}
           />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Switch value={tip} onValueChange={setTip} trackColor={{ true: C.accent, false: C.line }} />
+            <Switch value={tip} onValueChange={setTip} trackColor={{ true: 'rgba(255,255,255,0.85)', false: C.line }} thumbColor={tip ? C.bg : C.muted} />
             <Text style={st.muted}>18% tip</Text>
           </View>
         </View>
@@ -167,7 +179,12 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
       <View style={st.panel}>
         <Text style={st.h2}>How everyone voted</Text>
         {rows.map((r) => (
-          <View key={r.v.id} style={{ gap: 6 }}>
+          <View
+            key={r.v.id}
+            style={{ gap: 6 }}
+            accessible
+            accessibilityLabel={`${r.v.name}, ${PRICE_WORD[r.v.price]}. ${r.yes} of ${n} said yes.`}
+          >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <Media hue={r.v.hue} ini={r.v.ini} photo={photoUrl(r.v)} style={{ width: 44, height: 44, borderRadius: 12 }} />
               <View style={{ flex: 1 }}>
@@ -192,9 +209,9 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
 }
 
 const st = StyleSheet.create({
-  win: { minHeight: 340, borderRadius: 30, overflow: 'hidden', padding: 22, justifyContent: 'flex-end', backgroundColor: C.card },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', marginBottom: 12, padding: 6, paddingRight: 14, borderRadius: 999, backgroundColor: 'rgba(16,22,43,0.66)', borderWidth: 1, borderColor: C.line },
-  matchRing: { width: 46, height: 46, borderRadius: 23, borderWidth: 5, borderColor: C.yes, alignItems: 'center', justifyContent: 'center' },
+  win: { minHeight: 340, borderRadius: 30, overflow: 'hidden', padding: 22, justifyContent: 'flex-end', backgroundColor: C.solid, borderWidth: 1, borderColor: C.line },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', marginBottom: 12, padding: 6, paddingRight: 15, borderRadius: 999 },
+  matchRing: { width: 46, height: 46, borderRadius: 23, borderWidth: 4, borderColor: C.ink, alignItems: 'center', justifyContent: 'center' },
   matchText: { color: C.ink, fontSize: 12, fontWeight: '800' },
   winName: { color: C.ink, fontSize: 40, fontWeight: '800', letterSpacing: -1.2, lineHeight: 42 },
   panel: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 24, padding: 20, gap: 14 },
@@ -204,7 +221,7 @@ const st = StyleSheet.create({
   note: { color: C.muted, fontSize: 13 },
   msg: { color: C.ink, backgroundColor: C.bg2, borderWidth: 1, borderStyle: 'dashed', borderColor: C.line, borderRadius: 14, padding: 14, fontSize: 14 },
   input: { flex: 1, color: C.ink, backgroundColor: C.bg2, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11, fontSize: 16 },
-  per: { color: C.yes, fontSize: 32, fontWeight: '800', letterSpacing: -0.8 },
+  per: { color: C.ink, fontSize: 32, fontWeight: '800', letterSpacing: -0.8 },
   bar: { height: 6, borderRadius: 6, backgroundColor: C.line, overflow: 'hidden', marginTop: 6 },
-  barFill: { height: '100%', backgroundColor: C.yes },
+  barFill: { height: '100%', backgroundColor: C.ink },
 });

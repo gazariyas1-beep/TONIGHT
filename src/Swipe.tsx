@@ -2,38 +2,52 @@ import React, { useMemo, useRef } from 'react';
 import { Animated, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { KIND_LABEL, PRICE, Venue } from './data';
+import { KIND_LABEL, PRICE, PRICE_WORD, Venue } from './data';
 import { photoUrl } from './places';
-import { C, Media, Pill } from './ui';
+import { C, Glass, Media, Pill } from './ui';
 
 type Props = {
   deck: Venue[];
   idx: number;
   onDecide: (yes: boolean) => void;
+  onUndo?: () => void;
+  canUndo?: boolean;
 };
 
-function CardFace({ v, n, i }: { v: Venue; n: number; i: number }) {
+/** What a screen reader reads out for a card. */
+export function describeCard(v: Venue, i: number, n: number): string {
+  return `Card ${i + 1} of ${n}. ${v.name}. ${v.line}. ${PRICE_WORD[v.price]}, ${v.dist} miles away. ${KIND_LABEL[v.kind]}.`;
+}
+
+function CardFace({ v, n, i, top }: { v: Venue; n: number; i: number; top?: boolean }) {
   return (
-    <View style={StyleSheet.absoluteFill}>
+    <View
+      style={StyleSheet.absoluteFill}
+      accessible={!!top}
+      accessibilityRole={top ? 'summary' : undefined}
+      accessibilityLabel={top ? describeCard(v, i, n) : undefined}
+      accessibilityHint={top ? 'Swipe right if you want to go, left to pass. The buttons below do the same.' : undefined}
+      importantForAccessibility={top ? 'yes' : 'no-hide-descendants'}
+    >
       <Media hue={v.hue} ini={v.ini} photo={photoUrl(v)} style={StyleSheet.absoluteFill} />
-      <LinearGradient colors={['rgba(9,13,28,0.4)', 'rgba(9,13,28,0)', 'rgba(9,13,28,0)', 'rgba(9,13,28,0.92)']} locations={[0, 0.25, 0.5, 1]} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={['rgba(7,7,10,0.42)', 'rgba(7,7,10,0)', 'rgba(7,7,10,0)', 'rgba(7,7,10,0.9)']} locations={[0, 0.24, 0.46, 1]} style={StyleSheet.absoluteFill} />
       <View style={st.topRow}>
         <Pill glass>{KIND_LABEL[v.kind]}</Pill>
         <Pill glass>{`${i + 1} / ${n}`}</Pill>
       </View>
-      <View style={st.info}>
+      <Glass style={st.info}>
         <Text style={st.name}>{v.name}</Text>
         <Text style={st.line}>{v.line}</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Pill>{PRICE[v.price]}</Pill>
           <Pill>{`${v.dist} mi away`}</Pill>
         </View>
-      </View>
+      </Glass>
     </View>
   );
 }
 
-export function SwipeDeck({ deck, idx, onDecide }: Props) {
+export function SwipeDeck({ deck, idx, onDecide, onUndo, canUndo }: Props) {
   const { width } = useWindowDimensions();
   const pos = useRef(new Animated.ValueXY()).current;
   const decided = useRef(false);
@@ -73,7 +87,7 @@ export function SwipeDeck({ deck, idx, onDecide }: Props) {
 
   return (
     <View style={{ gap: 18 }}>
-      <View style={st.dots}>
+      <View style={st.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {deck.map((_, i) => (
           <View key={i} style={[st.dot, i <= idx && { backgroundColor: C.accent }]} />
         ))}
@@ -85,17 +99,37 @@ export function SwipeDeck({ deck, idx, onDecide }: Props) {
           </Animated.View>
         ) : null}
         <Animated.View style={[st.card, { transform: [{ translateX: pos.x }, { translateY: pos.y }, { rotate }] }]} {...pan.panHandlers}>
-          <CardFace v={v} n={deck.length} i={idx} />
-          <Animated.Text style={[st.stamp, { left: 20, color: C.yes, borderColor: C.yes, opacity: yesOp, transform: [{ rotate: '-12deg' }] }]}>IN</Animated.Text>
-          <Animated.Text style={[st.stamp, { right: 20, color: C.no, borderColor: C.no, opacity: noOp, transform: [{ rotate: '12deg' }] }]}>PASS</Animated.Text>
+          <CardFace v={v} n={deck.length} i={idx} top />
+          <Animated.Text accessibilityElementsHidden importantForAccessibility="no" style={[st.stamp, { left: 20, color: C.yes, borderColor: C.yes, opacity: yesOp, transform: [{ rotate: '-12deg' }] }]}>IN</Animated.Text>
+          <Animated.Text accessibilityElementsHidden importantForAccessibility="no" style={[st.stamp, { right: 20, color: C.no, borderColor: C.no, opacity: noOp, transform: [{ rotate: '12deg' }] }]}>PASS</Animated.Text>
         </Animated.View>
       </View>
       <View style={st.actions}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Pass" onPress={() => fly(false)} style={[st.round, { borderColor: C.no, width: 58, height: 58, borderRadius: 29 }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Undo last swipe"
+          accessibilityState={{ disabled: !canUndo }}
+          disabled={!canUndo}
+          onPress={onUndo}
+          style={[st.round, st.undo, !canUndo && { opacity: 0.3 }]}
+        >
+          <Text style={{ color: C.muted, fontSize: 22, fontWeight: '700' }}>↶</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Pass on ${v.name}`}
+          onPress={() => fly(false)}
+          style={[st.round, { borderColor: C.no, width: 62, height: 62, borderRadius: 31 }]}
+        >
           <Text style={{ color: C.no, fontSize: 26, fontWeight: '700' }}>✕</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="I'm in" onPress={() => fly(true)} style={[st.round, { borderColor: C.yes, shadowColor: C.yes, shadowOpacity: 0.5, shadowRadius: 14, elevation: 8 }]}>
-          <Text style={{ color: C.yes, fontSize: 30, fontWeight: '700' }}>✓</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Count me in for ${v.name}`}
+          onPress={() => fly(true)}
+          style={[st.round, st.yesBtn]}
+        >
+          <Text style={{ color: C.bg, fontSize: 30, fontWeight: '800' }}>✓</Text>
         </Pressable>
       </View>
       <Text style={st.hint}>Swipe right if you're in, left to pass.</Text>
@@ -105,15 +139,17 @@ export function SwipeDeck({ deck, idx, onDecide }: Props) {
 
 const st = StyleSheet.create({
   deck: { height: 520 },
-  card: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: 30, overflow: 'hidden', backgroundColor: C.card },
+  card: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: 30, overflow: 'hidden', backgroundColor: C.solid, borderWidth: 1, borderColor: C.line },
   topRow: { position: 'absolute', top: 16, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' },
-  info: { position: 'absolute', left: 12, right: 12, bottom: 12, padding: 16, gap: 8, borderRadius: 22, backgroundColor: 'rgba(16,22,43,0.66)', borderWidth: 1, borderColor: C.line },
+  info: { position: 'absolute', left: 12, right: 12, bottom: 12, padding: 16, gap: 8, borderRadius: 22 },
   name: { color: C.ink, fontSize: 30, fontWeight: '800', letterSpacing: -0.8 },
-  line: { color: '#D6DDF5', fontSize: 15 },
-  stamp: { position: 'absolute', top: 70, fontSize: 32, fontWeight: '800', letterSpacing: 2, borderWidth: 4, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 2, overflow: 'hidden' },
-  actions: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 24 },
-  round: { width: 70, height: 70, borderRadius: 35, borderWidth: 2, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+  line: { color: 'rgba(255,255,255,0.76)', fontSize: 15 },
+  stamp: { position: 'absolute', top: 70, fontSize: 32, fontWeight: '800', letterSpacing: 2, borderWidth: 3, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 2, overflow: 'hidden' },
+  actions: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 20 },
+  undo: { width: 50, height: 50, borderRadius: 25, borderColor: C.line },
+  round: { width: 70, height: 70, borderRadius: 35, borderWidth: 1.5, borderColor: C.edge, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' },
+  yesBtn: { backgroundColor: C.ink, borderColor: C.ink, shadowColor: '#FFFFFF', shadowOpacity: 0.4, shadowRadius: 18, shadowOffset: { width: 0, height: 0 }, elevation: 8 },
   dots: { flexDirection: 'row', gap: 6, justifyContent: 'center' },
-  dot: { width: 22, height: 4, borderRadius: 4, backgroundColor: C.line },
+  dot: { width: 22, height: 3, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.18)' },
   hint: { color: C.muted, textAlign: 'center', fontSize: 13 },
 });
