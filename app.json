@@ -6,18 +6,21 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#07070A",
+    "backgroundColor": "#1A1C22",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.example.tonightsplan",
+      "bundleIdentifier": "com.gazariyas.tonightsplan",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Tonight's Plan uses your location to find bars, restaurants and activities near you."
-      }
+      },
+      "associatedDomains": [
+        "applinks:tonight.gazariyas1.workers.dev"
+      ]
     },
     "android": {
-      "package": "com.example.tonightsplan",
+      "package": "com.gazariyas.tonightsplan",
       "adaptiveIcon": {
-        "backgroundColor": "#07070A",
+        "backgroundColor": "#1A1C22",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -26,6 +29,23 @@
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "tonight.gazariyas1.workers.dev",
+              "pathPrefix": "/join"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "web": {
@@ -44,12 +64,13 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#07070A",
+          "backgroundColor": "#1A1C22",
           "dark": {
-            "backgroundColor": "#07070A"
+            "backgroundColor": "#1A1C22"
           }
         }
       ]
-    ]
+    ],
+    "scheme": "tonightsplan"
   }
 }

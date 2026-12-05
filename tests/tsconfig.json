@@ -1,0 +1,13 @@
+{
+  // Tests run under node via esbuild, not in React Native, so they need node
+  // globals that the app config deliberately does not have.
+  //   npx tsc --noEmit -p tests
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["./**/*.ts"],
+  "exclude": []
+}

@@ -3,15 +3,19 @@ import { AccessibilityInfo, Animated, Dimensions, Easing, StyleSheet, Switch, Te
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { play } from './sound';
 import { KIND_LABEL, PRICE, PRICE_WORD, Venue } from './data';
 import { photoUrl } from './places';
-import { Avatar, Button, C, Chip, Glass, Media, Pill } from './ui';
+import { Avatar, Button, C, Chip, Media, Pill, raised, sunk } from './ui';
+import { canBook, openDirections, openReservation, shareResult, shareResultImage } from './share';
+import { captureRef } from 'react-native-view-shot';
+import { CARD_H, CARD_W, ShareCard } from './ShareCard';
 
 import type { Row } from './tally';
 export type { Row };
 
 const TIMES = ['6:30 PM', '7:00 PM', '7:30 PM', '8:00 PM', '8:30 PM', '9:00 PM'];
-const COLORS = ['#FFFFFF', 'rgba(255,255,255,0.72)', '#C9CCD4', '#8E93A0', '#FFFFFF'];
+const COLORS = ['#FF7A5C', '#EE3F3A', '#FFB199', '#EDEFF4', '#FF9A72'];
 
 function Confetti() {
   const { width, height } = Dimensions.get('window');
@@ -64,6 +68,8 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
   const [time, setTime] = useState('7:30 PM');
   const [sent, setSent] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [sharedOut, setSharedOut] = useState(false);
+  const shot = useRef<React.ComponentRef<typeof View>>(null);
   const [total, setTotal] = useState('');
   const [tip, setTip] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
@@ -73,6 +79,7 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setCalmMotion).catch(() => {});
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    play('match');
     setConfettiKey(1);
     Animated.spring(pop, { toValue: 1, friction: 5, useNativeDriver: true }).start();
   }, [pop]);
@@ -107,6 +114,17 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
   return (
     <View style={{ gap: 16 }}>
       {confettiKey > 0 && !calmMotion ? <Confetti key={confettiKey} /> : null}
+
+      <View
+        ref={shot}
+        collapsable={false}
+        style={st.offscreen}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <ShareCard venue={v} yes={win.yes} of={n} time={time} />
+      </View>
       <Animated.View
         style={[st.win, { transform: [{ scale: pop }] }]}
         accessible
@@ -114,13 +132,13 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
         accessibilityLabel={`Tonight's pick: ${v.name}. ${v.line}. ${win.yes} of ${n} people are in. ${PRICE_WORD[v.price]}, ${v.dist} miles away.`}
       >
         <Media hue={v.hue} ini={v.ini} photo={photoUrl(v)} style={StyleSheet.absoluteFill} />
-        <LinearGradient colors={['rgba(7,7,10,0.12)', 'rgba(7,7,10,0.94)']} locations={[0.18, 1]} style={StyleSheet.absoluteFill} />
-        <Glass style={st.badge} intensity={20}>
+        <LinearGradient colors={['rgba(26,28,34,0.15)', 'rgba(26,28,34,0.95)']} locations={[0.16, 1]} style={StyleSheet.absoluteFill} />
+        <View style={st.badge}>
           <View style={st.matchRing}>
             <Text style={st.matchText}>{pct}%</Text>
           </View>
           <Text style={{ color: C.ink, fontWeight: '700' }}>{win.yes === n ? 'Everyone is in' : `${win.yes} of ${n} are in`}</Text>
-        </Glass>
+        </View>
         <Text style={st.winName}>{v.name}</Text>
         <Text style={{ color: 'rgba(255,255,255,0.76)', marginTop: 6 }}>{v.line}</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
@@ -139,6 +157,25 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
           ))}
         </View>
         <Button label="Send plan to group" onPress={lock} />
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <Button ghost label="Directions" onPress={() => openDirections(v)} />
+            {canBook(v) ? <Button ghost label="Book a table" onPress={() => openReservation(v)} /> : null}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button
+              ghost
+              label={sharedOut ? 'Shared' : 'Share'}
+              onPress={async () => {
+                const ok = await shareResultImage(
+                  () => captureRef(shot, { format: 'png', quality: 1, width: CARD_W, height: CARD_H }),
+                  () => shareResult(v, win.yes, n, time),
+                );
+                if (ok) setSharedOut(true);
+              }}
+            />
+          </View>
+        </View>
         {sent ? (
           <View style={{ gap: 10 }}>
             <Text style={st.msg}>{sent}</Text>
@@ -168,7 +205,7 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
             style={st.input}
           />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Switch value={tip} onValueChange={setTip} trackColor={{ true: 'rgba(255,255,255,0.85)', false: C.line }} thumbColor={tip ? C.bg : C.muted} />
+            <Switch value={tip} onValueChange={setTip} trackColor={{ true: C.accent2, false: C.sunk }} thumbColor={tip ? C.accentInk : C.muted} />
             <Text style={st.muted}>18% tip</Text>
           </View>
         </View>
@@ -209,19 +246,23 @@ export function Results({ rows, people, onReset }: { rows: Row[]; people: string
 }
 
 const st = StyleSheet.create({
-  win: { minHeight: 340, borderRadius: 30, overflow: 'hidden', padding: 22, justifyContent: 'flex-end', backgroundColor: C.solid, borderWidth: 1, borderColor: C.line },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', marginBottom: 12, padding: 6, paddingRight: 15, borderRadius: 999 },
-  matchRing: { width: 46, height: 46, borderRadius: 23, borderWidth: 4, borderColor: C.ink, alignItems: 'center', justifyContent: 'center' },
+  // Off-screen, but NOT opacity:0 — alpha is honoured when the view is
+  // rendered to a bitmap, so a transparent view captures as a blank PNG.
+  // Layout position is ignored by the capture, so -9999 is safe.
+  offscreen: { position: 'absolute', left: -9999, top: 0, width: CARD_W, height: CARD_H },
+  win: { minHeight: 340, borderRadius: 30, overflow: 'hidden', padding: 22, justifyContent: 'flex-end', backgroundColor: C.surface, borderWidth: 1, borderColor: C.rim },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'flex-start', marginBottom: 12, padding: 6, paddingRight: 15, borderRadius: 18, backgroundColor: 'rgba(20,22,27,0.6)', borderWidth: 1, borderColor: C.rim },
+  matchRing: { width: 46, height: 46, borderRadius: 16, borderWidth: 3, borderColor: C.accent, alignItems: 'center', justifyContent: 'center' },
   matchText: { color: C.ink, fontSize: 12, fontWeight: '800' },
   winName: { color: C.ink, fontSize: 40, fontWeight: '800', letterSpacing: -1.2, lineHeight: 42 },
-  panel: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 24, padding: 20, gap: 14 },
+  panel: { ...raised(8), borderRadius: 24, padding: 20, gap: 14 },
   h2: { color: C.ink, fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
   muted: { color: C.muted, fontSize: 15 },
   label: { color: C.muted, fontSize: 12, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase' },
   note: { color: C.muted, fontSize: 13 },
-  msg: { color: C.ink, backgroundColor: C.bg2, borderWidth: 1, borderStyle: 'dashed', borderColor: C.line, borderRadius: 14, padding: 14, fontSize: 14 },
-  input: { flex: 1, color: C.ink, backgroundColor: C.bg2, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11, fontSize: 16 },
-  per: { color: C.ink, fontSize: 32, fontWeight: '800', letterSpacing: -0.8 },
-  bar: { height: 6, borderRadius: 6, backgroundColor: C.line, overflow: 'hidden', marginTop: 6 },
-  barFill: { height: '100%', backgroundColor: C.ink },
+  msg: { ...sunk, color: C.ink, borderRadius: 14, padding: 14, fontSize: 14 },
+  input: { ...sunk, flex: 1, color: C.ink, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 12, fontSize: 16 },
+  per: { color: C.accent, fontSize: 32, fontWeight: '800', letterSpacing: -0.8 },
+  bar: { ...sunk, height: 7, borderRadius: 7, overflow: 'hidden', marginTop: 6 },
+  barFill: { height: '100%', backgroundColor: C.accent },
 });

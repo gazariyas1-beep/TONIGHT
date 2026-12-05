@@ -1,5 +1,6 @@
+import { APPLE_READY, PROVIDERS, ensureAccount, redirectUri } from './auth';
 import { isConfigured, supabase } from './backend';
-import { fetchNearbyVenues, hasPlacesKey } from './places';
+import { fetchNearbyVenues, hasLiveVenues } from './places';
 
 export type Check = { name: string; state: 'ok' | 'fail' | 'skip'; detail: string };
 
@@ -22,13 +23,46 @@ export async function runSetupCheck(): Promise<Check[]> {
   // --- Supabase keys
   if (!isConfigured || !supabase) {
     checks.push({ name: 'Supabase keys', state: 'fail', detail: 'Not set. Copy .env.example to .env, fill both values, then restart with npx expo start -c.' });
+    checks.push({ name: 'Accounts', state: 'skip', detail: 'Needs the keys first.' });
     checks.push({ name: 'Database tables', state: 'skip', detail: 'Needs the keys first.' });
     checks.push({ name: 'Schema version', state: 'skip', detail: 'Needs the keys first.' });
     checks.push({ name: 'Joining by code', state: 'skip', detail: 'Needs the keys first.' });
+    checks.push({ name: 'Row-level security', state: 'skip', detail: 'Needs the keys first.' });
     checks.push({ name: 'Live updates', state: 'skip', detail: 'Needs the keys first.' });
   } else {
     checks.push({ name: 'Supabase keys', state: 'ok', detail: 'Found in .env.' });
     const db = supabase;
+
+    // --- Accounts
+    // Signing in is optional, so a failure here is not fatal. The redirect URI
+    // is printed either way: a sign-in that opens the browser and then does
+    // nothing is almost always that value missing from Supabase's allowlist,
+    // and it differs between Expo Go (exp://) and a real build.
+    const providers = PROVIDERS.map((p) => (p === 'apple' ? 'Apple' : 'Google')).join(' and ');
+    const appleNote = APPLE_READY ? '' : ' Apple is wired but switched off (APPLE_READY in src/auth.ts).';
+    try {
+      const account = await timeout(ensureAccount(), 10000, 'Accounts did not answer in time.');
+      if (!account) {
+        checks.push({
+          name: 'Accounts',
+          state: 'fail',
+          detail: `Could not get a guest account. Turn on anonymous sign-ins in Supabase: Authentication > Sign In / Providers. The app still works without this.`,
+        });
+      } else {
+        checks.push({
+          name: 'Accounts',
+          state: 'ok',
+          detail: `Signed in as ${account.isGuest ? 'a guest' : (account.email ?? 'a linked account')}. Sign-in offered via ${providers}.${appleNote}`,
+        });
+      }
+    } catch (e) {
+      checks.push({ name: 'Accounts', state: 'fail', detail: `${msg(e)} The app still works without accounts.` });
+    }
+    checks.push({
+      name: 'Sign-in redirect',
+      state: 'ok',
+      detail: `${redirectUri()} — this exact value must be in Supabase: Authentication > URL Configuration > Redirect URLs. Expo Go and a real build produce different ones, so allow both.`,
+    });
 
     // --- Tables reachable
     let tablesOk = false;
@@ -64,15 +98,38 @@ export async function runSetupCheck(): Promise<Check[]> {
       }
     }
 
-    // --- Code lookup, the path join uses
+    // --- Code lookup, the path join uses, which also tells us which set of
+    // row-level policies this project is running.
     try {
       const { error } = await timeout(
-        Promise.resolve(db.from('plans').select('id').eq('code', 'ZZZZZZ').maybeSingle()),
+        Promise.resolve(db.rpc('plan_id_for_code', { p_code: 'ZZZZZZ' })),
         8000,
         'Timed out looking up a plan code.',
       );
-      if (error) throw new Error(error.message);
-      checks.push({ name: 'Joining by code', state: 'ok', detail: 'Plan codes can be looked up.' });
+      if (error && /Could not find the function|does not exist|PGRST202|42883/i.test(error.message)) {
+        // No helper function means policies.sql has not been run.
+        const { error: readError } = await timeout(
+          Promise.resolve(db.from('plans').select('id').eq('code', 'ZZZZZZ').maybeSingle()),
+          8000,
+          'Timed out looking up a plan code.',
+        );
+        if (readError) throw new Error(readError.message);
+        checks.push({ name: 'Joining by code', state: 'ok', detail: 'Plan codes can be looked up.' });
+        checks.push({
+          name: 'Row-level security',
+          state: 'fail',
+          detail: 'Still on the open policies: anyone with the anon key can read every plan. Run supabase/policies.sql to scope reads to the people actually in a plan. Fine while testing, not fine once this is public.',
+        });
+      } else if (error) {
+        throw new Error(error.message);
+      } else {
+        checks.push({ name: 'Joining by code', state: 'ok', detail: 'Plan codes resolve through the lookup function.' });
+        checks.push({
+          name: 'Row-level security',
+          state: 'ok',
+          detail: 'Scoped policies are in place: a plan is readable only by the people in it.',
+        });
+      }
     } catch (e) {
       checks.push({ name: 'Joining by code', state: 'fail', detail: msg(e) });
     }
@@ -101,14 +158,14 @@ export async function runSetupCheck(): Promise<Check[]> {
   }
 
   // --- Google Places
-  if (!hasPlacesKey) {
-    checks.push({ name: 'Google Places', state: 'skip', detail: 'No key set, so the app uses its 10 sample venues. That is fine for testing.' });
+  if (!hasLiveVenues) {
+    checks.push({ name: 'Venue service', state: 'skip', detail: 'No venue API set, so the app uses its 10 sample venues. That is fine for testing.' });
   } else {
     try {
       const venues = await timeout(fetchNearbyVenues('any', 3, PROBE), 12000, 'Google Places did not answer in time.');
-      checks.push({ name: 'Google Places', state: 'ok', detail: `Key works. Test search found ${venues.length} places.` });
+      checks.push({ name: 'Venue service', state: 'ok', detail: `Working. Test search found ${venues.length} places.` });
     } catch (e) {
-      checks.push({ name: 'Google Places', state: 'fail', detail: msg(e) });
+      checks.push({ name: 'Venue service', state: 'fail', detail: msg(e) });
     }
   }
 

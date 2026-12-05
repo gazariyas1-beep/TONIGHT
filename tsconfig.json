@@ -2,5 +2,12 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true
-  }
+  },
+  "exclude": [
+    "worker",
+    "tests",
+    "dist",
+    "dist-android",
+    "node_modules"
+  ]
 }

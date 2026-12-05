@@ -1,4 +1,6 @@
 import 'react-native-url-polyfill/auto';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
 import type { Venue } from './data';
 import { RealtimeChannel, SupabaseClient, createClient } from '@supabase/supabase-js';
 
@@ -9,8 +11,39 @@ const KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 export const isConfigured = URL.startsWith('http') && KEY.length > 20;
 
 export const supabase: SupabaseClient | null = isConfigured
-  ? createClient(URL, KEY, { auth: { persistSession: false }, realtime: { params: { eventsPerSecond: 5 } } })
+  ? createClient(URL, KEY, {
+      auth: {
+        // Sessions must survive a restart, or every launch looks like a new
+        // person and the night's votes get orphaned.
+        //
+        // AsyncStorage, not SecureStore: SecureStore rejects values over 2 KB
+        // and a Supabase session is comfortably past that once a real provider
+        // fills in the user object. It works with a bare test account and then
+        // breaks on the first real sign-in, which is a horrible way to find
+        // out. The trade-off is that the token is not encrypted at rest; it is
+        // short-lived and scoped by row-level security, so that is the right
+        // side to err on here.
+        storage: Platform.OS === 'web' ? undefined : AsyncStorage,
+        persistSession: true,
+        autoRefreshToken: true,
+        // Only the web build gets its tokens handed back through the page URL.
+        detectSessionInUrl: Platform.OS === 'web',
+        // PKCE holds a verifier in storage between opening the sign-in window
+        // and exchanging the code, so it needs the storage set above.
+        flowType: 'pkce',
+      },
+      realtime: { params: { eventsPerSecond: 5 } },
+    })
   : null;
+
+// A refresh timer is pointless while the app is in the background, and left
+// running it wakes up to a dead network and logs failures. Follow the app.
+if (supabase && Platform.OS !== 'web') {
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') supabase.auth.startAutoRefresh();
+    else supabase.auth.stopAutoRefresh();
+  });
+}
 
 export type Participant = { id: string; name: string; is_host: boolean; finished: boolean };
 export type Vote = { participant_id: string; venue_id: string; yes: boolean };
@@ -86,22 +119,48 @@ export async function createPlan(hostName: string, mood: string, budget: number,
   return { planId, code, participantId: me.id as string };
 }
 
+/** Postgres says this when a function the client asked for is not defined. */
+const isMissingFunction = (message: string) =>
+  /Could not find the function|does not exist|PGRST202|42883/i.test(message);
+
+/**
+ * Turns a plan code into a plan id.
+ *
+ * Under the scoped policies in policies.sql the plans table cannot be read
+ * until you are already in the plan, so the code is resolved through a
+ * security-definer function instead — knowing the code is the thing that earns
+ * you a way in.
+ *
+ * Projects still on the open policies from schema.sql have no such function,
+ * so this falls back to reading the table directly. That keeps the app working
+ * either side of the migration instead of breaking the moment one is applied
+ * without the other.
+ */
+async function planIdForCode(db: SupabaseClient, tidy: string): Promise<string | null> {
+  const { data, error } = await db.rpc('plan_id_for_code', { p_code: tidy });
+  if (!error) return (data as string | null) ?? null;
+  if (!isMissingFunction(error.message)) fail('Could not join', error);
+
+  const { data: plan, error: readError } = await db.from('plans').select('id').eq('code', tidy).maybeSingle();
+  if (readError) fail('Could not join', readError);
+  return (plan?.id as string | undefined) ?? null;
+}
+
 export async function joinPlan(code: string, name: string) {
   const db = need();
   const tidy = code.trim().toUpperCase();
 
-  const { data: plan, error } = await db.from('plans').select('id').eq('code', tidy).maybeSingle();
-  if (error) fail('Could not join', error);
-  if (!plan) throw new Error("That code doesn't match a plan. Check it and try again.");
+  const planId = await planIdForCode(db, tidy);
+  if (!planId) throw new Error("That code doesn't match a plan. Check it and try again.");
 
   const { data: me, error: joinError } = await db
     .from('participants')
-    .insert({ plan_id: plan.id, name })
+    .insert({ plan_id: planId, name })
     .select('id')
     .single();
   if (joinError || !me) fail('Could not join', joinError);
 
-  return { planId: plan.id as string, participantId: me.id as string };
+  return { planId, participantId: me.id as string };
 }
 
 export async function loadPlan(planId: string): Promise<PlanState> {

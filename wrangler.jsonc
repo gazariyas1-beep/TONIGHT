@@ -2,8 +2,22 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "tonight",
   "compatibility_date": "2026-12-01",
+  "main": "./worker/index.ts",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // Lets the Worker serve the web build for every non-API path.
+    "binding": "ASSETS",
+    // Without this the single-page-application fallback answers these with
+    // index.html instead of letting the Worker run. Keep it narrow.
+    //
+    // /.well-known/* matters more than it looks: Apple and Google fetch those
+    // files themselves to verify universal links, and they are strict. An
+    // HTML page where JSON was expected fails silently -- links just quietly
+    // keep opening the website instead of the app.
+    "run_worker_first": ["/api/*", "/.well-known/*", "/privacy"]
+  },
+  "observability": {
+    "enabled": true
   }
 }

@@ -1,27 +1,28 @@
 import { Kind, Venue, hueOf } from './data';
 
-const KEY = process.env.EXPO_PUBLIC_GOOGLE_PLACES_KEY ?? '';
+/**
+ * Where the venue API lives. This is a public URL, not a secret.
+ *
+ * The Google Places key is NOT here and must never be: anything in this file
+ * ends up in the JS bundle, which anyone who downloads the app can read. The
+ * key lives as a secret on the Worker in worker/index.ts, which also decides
+ * the field mask, the place types and the result count.
+ *
+ * Set EXPO_PUBLIC_API_BASE to point at a different deployment, or to an empty
+ * string to force the sample venues.
+ */
+const API_BASE = (process.env.EXPO_PUBLIC_API_BASE ?? 'https://tonight.gazariyas1.workers.dev')
+  .trim()
+  .replace(/\/+$/, '');
 
-/** True once a Google Places key is in .env. Until then the app uses its sample venues. */
-export const hasPlacesKey = KEY.length > 20;
+/** True when a venue API is configured. Without one the app uses its sample venues. */
+export const hasLiveVenues = API_BASE.length > 0;
 
-const ENDPOINT = 'https://places.googleapis.com/v1/places:searchNearby';
+const SEARCH_URL = `${API_BASE}/api/places`;
+const PHOTO_URL = `${API_BASE}/api/photo`;
 
-// Only fields we actually show. Every extra field costs money on each call.
-const FIELDS = [
-  'places.id',
-  'places.displayName',
-  'places.primaryTypeDisplayName',
-  'places.types',
-  'places.location',
-  'places.photos',
-  'places.priceLevel',
-  'places.rating',
-  'places.userRatingCount',
-  'places.businessStatus',
-].join(',');
-
-// Google place types that map onto each of our three vibes.
+// Which of our three vibes a Google place type belongs to. The server owns the
+// list it actually sends to Google; this copy only reads results back.
 const TYPES: Record<Kind, string[]> = {
   eat: ['restaurant', 'cafe'],
   drink: ['bar', 'night_club'],
@@ -38,6 +39,13 @@ const PRICE_MAP: Record<string, 1 | 2 | 3> = {
 
 export type Coords = { lat: number; lng: number };
 
+/** How far to look, in miles. Google caps a nearby search at about 31 miles. */
+export const DISTANCES = [2, 5, 10, 25] as const;
+export type Distance = (typeof DISTANCES)[number];
+export const DEFAULT_DISTANCE: Distance = 10;
+
+const METRES_PER_MILE = 1609.34;
+
 type GPlace = {
   id: string;
   displayName?: { text?: string };
@@ -51,10 +59,16 @@ type GPlace = {
   businessStatus?: string;
 };
 
-/** Builds the image URL for a venue, from a sample photo or a Google photo name. */
+/**
+ * Builds the image URL for a venue, from a sample photo or a Google photo name.
+ * Google photos go through our own Worker, which adds the key and redirects to
+ * Google's CDN, so no key appears in the app.
+ */
 export function photoUrl(v: Venue, maxPx = 900): string | undefined {
   if (v.photo) return v.photo;
-  if (v.photoName && KEY) return `https://places.googleapis.com/v1/${v.photoName}/media?maxHeightPx=${maxPx}&maxWidthPx=${maxPx}&key=${KEY}`;
+  if (v.photoName && hasLiveVenues) {
+    return `${PHOTO_URL}?name=${encodeURIComponent(v.photoName)}&max=${Math.round(maxPx)}`;
+  }
   return undefined;
 }
 
@@ -116,33 +130,35 @@ export async function fetchNearbyVenues(
   mood: 'any' | Kind,
   budget: number,
   at: Coords,
-  radiusMeters = 4000,
+  miles: number = DEFAULT_DISTANCE,
 ): Promise<Venue[]> {
-  if (!hasPlacesKey) throw new Error('No Google Places key set.');
-
-  const includedTypes = mood === 'any' ? [...TYPES.eat, ...TYPES.drink, ...TYPES.do] : TYPES[mood];
+  if (!hasLiveVenues) throw new Error('No venue API configured.');
 
   let res: Response;
   try {
-    res = await fetch(ENDPOINT, {
+    res = await fetch(SEARCH_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': KEY, 'X-Goog-FieldMask': FIELDS },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        includedTypes,
-        maxResultCount: 20,
-        rankPreference: 'POPULARITY',
-        locationRestriction: { circle: { center: { latitude: at.lat, longitude: at.lng }, radius: radiusMeters } },
+        mood,
+        lat: at.lat,
+        lng: at.lng,
+        radius: Math.min(miles * METRES_PER_MILE, 50000),
       }),
     });
   } catch {
-    throw new Error("Can't reach Google Places. Check your connection.");
+    throw new Error("Can't reach the venue service. Check your connection.");
   }
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    if (res.status === 403) throw new Error('Google rejected the Places key. Check that the Places API (New) is enabled and the key is unrestricted for testing.');
-    if (res.status === 400) throw new Error(`Google Places rejected the request: ${body.slice(0, 160)}`);
-    throw new Error(`Google Places error ${res.status}.`);
+    // The server sends a readable reason; fall back to the status if it didn't.
+    const said = await res
+      .json()
+      .then((b) => (b && typeof (b as { error?: unknown }).error === 'string' ? (b as { error: string }).error : ''))
+      .catch(() => '');
+    if (res.status === 503) throw new Error(said || 'The venue service has no Google Places key set.');
+    if (res.status === 429) throw new Error(said || 'Too many searches right now. Try again shortly.');
+    throw new Error(said || `The venue service returned error ${res.status}.`);
   }
 
   const data = (await res.json()) as { places?: GPlace[] };
@@ -151,7 +167,9 @@ export async function fetchNearbyVenues(
     .filter((v): v is Venue => v !== null)
     .filter((v) => v.price <= budget);
 
-  if (!venues.length) throw new Error('No places matched nearby. Try a wider budget or a different vibe.');
+  if (!venues.length) {
+    throw new Error(`Nothing matched within ${miles} miles. Try a wider search, a higher budget, or a different vibe.`);
+  }
 
   // Nearest first, then take a deck's worth.
   return venues.sort((a, b) => a.dist - b.dist).slice(0, 6);

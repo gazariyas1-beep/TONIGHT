@@ -1,0 +1,18 @@
+{
+  // The Worker runs on Cloudflare, not in React Native, so it needs its own
+  // config: the app's tsconfig pulls in Expo's RN types, which clash with the
+  // Workers runtime globals. Check this one with:
+  //   npx tsc --noEmit -p worker
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2022"],
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "types": ["@cloudflare/workers-types"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true
+  },
+  "include": ["./**/*.ts"]
+}
